@@ -1,0 +1,9 @@
+{
+  "name": "@bugpulse/sdk",
+  "version": "1.0.0",
+  "description": "BugPulse JavaScript error monitoring SDK",
+  "type": "module",
+  "main": "src/index.js",
+  "keywords": ["bugpulse", "error-monitoring", "sdk"],
+  "license": "MIT"
+}
