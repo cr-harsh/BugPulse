@@ -27,7 +27,8 @@ class GroqService {
       const response = await axios.post(`${this.baseUrl}/analyze-error`, payload, {
         timeout: 15000,
       });
-      return response.data?.data?.analysis || response.data;
+      // FastAPI's /analyze-error returns { analysis: { summary, probableRootCause, ... } }
+      return response.data.analysis;
     } catch (err) {
       // Wrap any error to a consistent API error for the controller.
       const message = err.response?.data?.message || err.message || 'AI analysis failed';

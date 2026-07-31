@@ -10,6 +10,8 @@ import DashboardPage from './pages/DashboardPage';
 import ProjectsPage from './pages/ProjectsPage';
 import CreateProjectPage from './pages/CreateProjectPage';
 import ProjectDetailsPage from './pages/ProjectDetailsPage';
+import IssuesPage from './pages/IssuesPage';
+import IssueDetailPage from './pages/IssueDetailPage';
 import NotFoundPage from './pages/NotFoundPage';
 
 function App() {
@@ -41,6 +43,8 @@ function App() {
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/new" element={<CreateProjectPage />} />
             <Route path="/projects/:id" element={<ProjectDetailsPage />} />
+            <Route path="/issues" element={<IssuesPage />} />
+            <Route path="/issues/:id" element={<IssueDetailPage />} />
           </Route>
 
           <Route path="*" element={<NotFoundPage />} />

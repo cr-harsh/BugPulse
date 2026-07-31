@@ -15,6 +15,15 @@ const app = express();
 
 app.use(helmet());
 
+// /api/events is the public SDK ingestion endpoint — any website that embeds
+// the BugPulse SDK needs to be able to send events here, so it can't be
+// restricted to our own dashboard's origins like the rest of the API.
+// It's authenticated via the x-api-key header (not cookies), so an open
+// origin here doesn't weaken auth. This must be registered before the
+// stricter global CORS policy below, since Express runs middleware in order
+// and the `cors` package ends OPTIONS preflight requests itself.
+app.use('/api/events', cors({ origin: true }));
+
 app.use(
   cors({
     origin: [env.clientUrl,
@@ -54,6 +63,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/issues', issueRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);

@@ -17,19 +17,23 @@ class ErrorAnalysisRequest(BaseModel):
     url: Optional[str] = Field(None, description="Current page URL where error occurred")
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional custom metadata")
 
-class ErrorAnalysisResponse(BaseModel):
+class ErrorAnalysis(BaseModel):
     """Structured analysis returned by Groq.
 
-    The `analysis` field contains a free‑form JSON object produced by the LLM –
-    callers should treat it as opaque but can rely on a consistent shape:
-    ```json
-    {
-      "rootCause": "...",
-      "severitySuggestion": "low|medium|high|critical",
-      "recommendations": ["...", "..."],
-      "explanation": "..."
-    }
-    ```
+    Field names here must match the embedded `aiAnalysis` subdocument on the
+    Issue model in the Node server (server/src/models/Issue.js) exactly,
+    since the server saves this object onto the issue as-is.
     """
 
-    analysis: Dict[str, Any] = Field(..., description="Structured AI analysis result")
+    summary: str = Field(..., description="One or two sentence summary of the error")
+    probableRootCause: str = Field(..., description="Concise description of the likely cause")
+    explanation: str = Field(..., description="Why the model arrived at this conclusion")
+    suggestedFix: str = Field(..., description="Concrete steps or code changes to fix it")
+    debuggingSteps: str = Field(..., description="How to further investigate/confirm the cause")
+    preventionTips: str = Field(..., description="How to avoid this class of error in future")
+    confidence: float = Field(..., description="Model's confidence in this analysis, 0-1")
+    severityAssessment: str = Field(..., description="One of low|medium|high|critical")
+
+
+class ErrorAnalysisResponse(BaseModel):
+    analysis: ErrorAnalysis = Field(..., description="Structured AI analysis result")

@@ -12,7 +12,8 @@ from app.models.error_analysis import ErrorAnalysisRequest, ErrorAnalysisRespons
 
 logger = logging.getLogger(__name__)
 
-# Prompt template for structured analysis – you can tweak as needed.
+# Prompt template for structured analysis. Field names MUST match the
+# ErrorAnalysis pydantic model and the Issue.aiAnalysis schema in Mongoose.
 PROMPT = PromptTemplate(
     input_variables=[
         "message",
@@ -25,13 +26,15 @@ PROMPT = PromptTemplate(
         "metadata",
     ],
     template="""
-You are an expert software engineer. Analyze the following error information and return a JSON object with the keys:
-- rootCause: a concise description of the likely cause
-- severitySuggestion: one of \"low\", \"medium\", \"high\", \"critical\"
-- recommendations: an array of up to three actionable steps to resolve or mitigate the issue
-- explanation: a brief explanation of why you arrived at this conclusion
-
-Only output valid JSON.
+You are an expert software engineer. Analyze the following error information and return ONLY a raw JSON object (no markdown code fences, no commentary) with exactly these keys:
+- summary: string, one or two sentence summary of the error
+- probableRootCause: string, concise description of the likely cause
+- explanation: string, why you arrived at this conclusion
+- suggestedFix: string, concrete steps or code changes to fix it
+- debuggingSteps: string, how to further investigate/confirm the cause
+- preventionTips: string, how to avoid this class of error in future
+- confidence: number between 0 and 1
+- severityAssessment: one of "low", "medium", "high", "critical"
 
 Error Message: {message}
 Error Type: {error_type}
@@ -64,19 +67,29 @@ class ErrorAnalysisService:
             url=request.url or "",
             metadata=request.metadata or {},
         )
-        return await self.llm.apredict(prompt)
+        result = await self.llm.ainvoke(prompt)
+        return result.content
 
     async def analyze(self, request: ErrorAnalysisRequest) -> ErrorAnalysisResponse:
+        import json
+        import re
+
         try:
             raw_output = await self._run_prompt(request)
-            # The LLM should return JSON; attempt to parse safely.
-            import json
-            analysis_json = json.loads(raw_output)
+
+            # Groq/Llama models often wrap JSON in ```json ... ``` fences
+            # even when told not to. Strip that before parsing.
+            cleaned = raw_output.strip()
+            fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, re.DOTALL)
+            if fence_match:
+                cleaned = fence_match.group(1)
+
+            analysis_json = json.loads(cleaned)
             return ErrorAnalysisResponse(analysis=analysis_json)
         except json.JSONDecodeError as e:
             logger.error("Failed to parse Groq JSON output: %s", e)
             raise ValueError("AI service returned invalid JSON.")
-        except Exception as e:
+        except Exception:
             logger.exception("Error during AI analysis")
             raise
 

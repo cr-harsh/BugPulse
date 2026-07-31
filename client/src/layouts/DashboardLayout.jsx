@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 const navItems = [
   { label: 'Dashboard', path: '/dashboard', icon: '◉', enabled: true },
   { label: 'Projects', path: '/projects', icon: '▣', enabled: true },
-  { label: 'Issues', path: '/issues', icon: '⚠', enabled: false },
+  { label: 'Issues', path: '/issues', icon: '⚠', enabled: true },
   { label: 'Settings', path: '/settings', icon: '⚙', enabled: false },
 ];
 

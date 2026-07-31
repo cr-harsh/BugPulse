@@ -1,4 +1,4 @@
-import axiosInstance from '../axiosInstance.js';
+import axiosInstance from './axiosInstance';
 
 // Issues API
 export const getIssues = async (params = {}) => {

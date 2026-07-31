@@ -15,7 +15,7 @@ fetch('http://localhost:5000/api/events', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'x-api-key': 'bp_live_c63cfcfcff52931f6d7a1f16698a576a68ab31c55108e148'
+    'x-api-key': 'bp_live_34f64e028d14853abf2e47dee853ffacd74f5ca68a6d12f7'
   },
   body: JSON.stringify(payload)
 })

@@ -3,6 +3,7 @@ import Project from '../models/Project.js';
 
 import ErrorEvent from '../models/ErrorEvent.js';
 import ApiError from '../utils/ApiError.js';
+import groqService from './groq.service.js';
 
 /**
  * Verify that the project belongs to the authenticated user.
@@ -78,15 +79,16 @@ export const getIssue = async (req, res) => {
   const { id } = req.params;
   const userId = req.user.id;
 
-  const issue = await Issue.findById(id).populate('project', 'name');
+  const issue = await Issue.findById(id)
+    .populate('project', 'name')
+    .populate('latestEvent');
   if (!issue) throw new ApiError(404, 'Issue not found');
 
   // Verify ownership via the issue's project
   await verifyProjectOwnership(issue.project._id, userId);
 
-  // Populate latest event and AI analysis optionally
-  await issue.populate('latestEvent').execPopulate();
-  await issue.populate('aiAnalysis').execPopulate();
+  // Note: aiAnalysis is an embedded subdocument on Issue (not a ref),
+  // so it's already included — no populate needed for it.
 
   res.status(200).json({ success: true, data: issue });
 };
@@ -129,7 +131,6 @@ export const getRecentEvents = async (req, res) => {
 export const triggerAIAnalysis = async (req, res) => {
   const { id } = req.params; // issue id
   const userId = req.user.id;
-  const { groqService } = req.app.locals; // injected later
 
   const issue = await Issue.findById(id);
   if (!issue) throw new ApiError(404, 'Issue not found');
@@ -141,13 +142,13 @@ export const triggerAIAnalysis = async (req, res) => {
     throw new ApiError(400, 'No event data available for analysis');
   }
 
-  // Call the AI service
+  // Call the AI service (imported singleton, not app.locals)
   const analysisResult = await groqService.analyzeError(latestEvent);
 
-  // Save analysis in AIAnalysis collection
-  const aiDoc = await AIAnalysis.create({ issue: issue._id, analysis: analysisResult });
-  issue.aiAnalysis = aiDoc._id;
+  // aiAnalysis is an embedded subdocument on Issue (see models/Issue.js) —
+  // save it directly rather than creating a separate AIAnalysis document.
+  issue.aiAnalysis = { ...analysisResult, generatedAt: new Date() };
   await issue.save();
 
-  res.status(200).json({ success: true, data: analysisResult });
+  res.status(200).json({ success: true, data: issue.aiAnalysis });
 };

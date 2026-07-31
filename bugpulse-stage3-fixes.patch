@@ -1,0 +1,1302 @@
+diff --git a/ai-service/app/models/error_analysis.py b/ai-service/app/models/error_analysis.py
+index b189233..479b1d7 100644
+--- a/ai-service/app/models/error_analysis.py
++++ b/ai-service/app/models/error_analysis.py
+@@ -17,19 +17,23 @@ class ErrorAnalysisRequest(BaseModel):
+     url: Optional[str] = Field(None, description="Current page URL where error occurred")
+     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional custom metadata")
+ 
+-class ErrorAnalysisResponse(BaseModel):
++class ErrorAnalysis(BaseModel):
+     """Structured analysis returned by Groq.
+ 
+-    The `analysis` field contains a free‑form JSON object produced by the LLM –
+-    callers should treat it as opaque but can rely on a consistent shape:
+-    ```json
+-    {
+-      "rootCause": "...",
+-      "severitySuggestion": "low|medium|high|critical",
+-      "recommendations": ["...", "..."],
+-      "explanation": "..."
+-    }
+-    ```
++    Field names here must match the embedded `aiAnalysis` subdocument on the
++    Issue model in the Node server (server/src/models/Issue.js) exactly,
++    since the server saves this object onto the issue as-is.
+     """
+ 
+-    analysis: Dict[str, Any] = Field(..., description="Structured AI analysis result")
++    summary: str = Field(..., description="One or two sentence summary of the error")
++    probableRootCause: str = Field(..., description="Concise description of the likely cause")
++    explanation: str = Field(..., description="Why the model arrived at this conclusion")
++    suggestedFix: str = Field(..., description="Concrete steps or code changes to fix it")
++    debuggingSteps: str = Field(..., description="How to further investigate/confirm the cause")
++    preventionTips: str = Field(..., description="How to avoid this class of error in future")
++    confidence: float = Field(..., description="Model's confidence in this analysis, 0-1")
++    severityAssessment: str = Field(..., description="One of low|medium|high|critical")
++
++
++class ErrorAnalysisResponse(BaseModel):
++    analysis: ErrorAnalysis = Field(..., description="Structured AI analysis result")
+diff --git a/ai-service/app/services/error_analysis_service.py b/ai-service/app/services/error_analysis_service.py
+index 91de966..2a981ec 100644
+--- a/ai-service/app/services/error_analysis_service.py
++++ b/ai-service/app/services/error_analysis_service.py
+@@ -12,7 +12,8 @@ from app.models.error_analysis import ErrorAnalysisRequest, ErrorAnalysisRespons
+ 
+ logger = logging.getLogger(__name__)
+ 
+-# Prompt template for structured analysis – you can tweak as needed.
++# Prompt template for structured analysis. Field names MUST match the
++# ErrorAnalysis pydantic model and the Issue.aiAnalysis schema in Mongoose.
+ PROMPT = PromptTemplate(
+     input_variables=[
+         "message",
+@@ -25,13 +26,15 @@ PROMPT = PromptTemplate(
+         "metadata",
+     ],
+     template="""
+-You are an expert software engineer. Analyze the following error information and return a JSON object with the keys:
+-- rootCause: a concise description of the likely cause
+-- severitySuggestion: one of \"low\", \"medium\", \"high\", \"critical\"
+-- recommendations: an array of up to three actionable steps to resolve or mitigate the issue
+-- explanation: a brief explanation of why you arrived at this conclusion
+-
+-Only output valid JSON.
++You are an expert software engineer. Analyze the following error information and return ONLY a raw JSON object (no markdown code fences, no commentary) with exactly these keys:
++- summary: string, one or two sentence summary of the error
++- probableRootCause: string, concise description of the likely cause
++- explanation: string, why you arrived at this conclusion
++- suggestedFix: string, concrete steps or code changes to fix it
++- debuggingSteps: string, how to further investigate/confirm the cause
++- preventionTips: string, how to avoid this class of error in future
++- confidence: number between 0 and 1
++- severityAssessment: one of "low", "medium", "high", "critical"
+ 
+ Error Message: {message}
+ Error Type: {error_type}
+@@ -64,19 +67,29 @@ class ErrorAnalysisService:
+             url=request.url or "",
+             metadata=request.metadata or {},
+         )
+-        return await self.llm.apredict(prompt)
++        result = await self.llm.ainvoke(prompt)
++        return result.content
+ 
+     async def analyze(self, request: ErrorAnalysisRequest) -> ErrorAnalysisResponse:
++        import json
++        import re
++
+         try:
+             raw_output = await self._run_prompt(request)
+-            # The LLM should return JSON; attempt to parse safely.
+-            import json
+-            analysis_json = json.loads(raw_output)
++
++            # Groq/Llama models often wrap JSON in ```json ... ``` fences
++            # even when told not to. Strip that before parsing.
++            cleaned = raw_output.strip()
++            fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, re.DOTALL)
++            if fence_match:
++                cleaned = fence_match.group(1)
++
++            analysis_json = json.loads(cleaned)
+             return ErrorAnalysisResponse(analysis=analysis_json)
+         except json.JSONDecodeError as e:
+             logger.error("Failed to parse Groq JSON output: %s", e)
+             raise ValueError("AI service returned invalid JSON.")
+-        except Exception as e:
++        except Exception:
+             logger.exception("Error during AI analysis")
+             raise
+ 
+diff --git a/client/src/App.jsx b/client/src/App.jsx
+index da55293..5fbb726 100644
+--- a/client/src/App.jsx
++++ b/client/src/App.jsx
+@@ -10,6 +10,8 @@ import DashboardPage from './pages/DashboardPage';
+ import ProjectsPage from './pages/ProjectsPage';
+ import CreateProjectPage from './pages/CreateProjectPage';
+ import ProjectDetailsPage from './pages/ProjectDetailsPage';
++import IssuesPage from './pages/IssuesPage';
++import IssueDetailPage from './pages/IssueDetailPage';
+ import NotFoundPage from './pages/NotFoundPage';
+ 
+ function App() {
+@@ -41,6 +43,8 @@ function App() {
+             <Route path="/projects" element={<ProjectsPage />} />
+             <Route path="/projects/new" element={<CreateProjectPage />} />
+             <Route path="/projects/:id" element={<ProjectDetailsPage />} />
++            <Route path="/issues" element={<IssuesPage />} />
++            <Route path="/issues/:id" element={<IssueDetailPage />} />
+           </Route>
+ 
+           <Route path="*" element={<NotFoundPage />} />
+diff --git a/client/src/api/dashboard.js b/client/src/api/dashboard.js
+new file mode 100644
+index 0000000..4a6ef06
+--- /dev/null
++++ b/client/src/api/dashboard.js
+@@ -0,0 +1,21 @@
++import axiosInstance from './axiosInstance';
++
++export const getDashboardSummary = async () => {
++  const response = await axiosInstance.get('/dashboard/summary');
++  return response.data.data; // { projectCount, issueCount, eventCount, aiCount }
++};
++
++export const getErrorsOverTime = async () => {
++  const response = await axiosInstance.get('/dashboard/errors-over-time');
++  return response.data.data;
++};
++
++export const getSeverityDistribution = async () => {
++  const response = await axiosInstance.get('/dashboard/severity-distribution');
++  return response.data.data;
++};
++
++export const getRecentIssues = async () => {
++  const response = await axiosInstance.get('/dashboard/recent-issues');
++  return response.data.data;
++};
+diff --git a/client/src/api/issues.js b/client/src/api/issues.js
+index 7aa41ff..6c18d26 100644
+--- a/client/src/api/issues.js
++++ b/client/src/api/issues.js
+@@ -1,4 +1,4 @@
+-import axiosInstance from '../axiosInstance.js';
++import axiosInstance from './axiosInstance';
+ 
+ // Issues API
+ export const getIssues = async (params = {}) => {
+diff --git a/client/src/layouts/DashboardLayout.jsx b/client/src/layouts/DashboardLayout.jsx
+index 8d40c7f..00c6b0f 100644
+--- a/client/src/layouts/DashboardLayout.jsx
++++ b/client/src/layouts/DashboardLayout.jsx
+@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
+ const navItems = [
+   { label: 'Dashboard', path: '/dashboard', icon: '◉', enabled: true },
+   { label: 'Projects', path: '/projects', icon: '▣', enabled: true },
+-  { label: 'Issues', path: '/issues', icon: '⚠', enabled: false },
++  { label: 'Issues', path: '/issues', icon: '⚠', enabled: true },
+   { label: 'Settings', path: '/settings', icon: '⚙', enabled: false },
+ ];
+ 
+diff --git a/client/src/pages/DashboardPage.jsx b/client/src/pages/DashboardPage.jsx
+index f47534c..85d02d5 100644
+--- a/client/src/pages/DashboardPage.jsx
++++ b/client/src/pages/DashboardPage.jsx
+@@ -1,56 +1,58 @@
+ import { useState, useEffect } from 'react';
++import { Link } from 'react-router-dom';
+ import { useAuth } from '../context/AuthContext';
+-import { getProjects } from '../api/projects';
++import { getDashboardSummary, getRecentIssues } from '../api/dashboard';
+ 
+ const DashboardPage = () => {
+   const { user } = useAuth();
+-  const [projectCount, setProjectCount] = useState('—');
++  const [summary, setSummary] = useState(null);
++  const [recentIssues, setRecentIssues] = useState([]);
+   const [loading, setLoading] = useState(true);
++  const [error, setError] = useState('');
+ 
+   useEffect(() => {
+-    const fetchProjectsCount = async () => {
++    const fetchDashboardData = async () => {
+       try {
+-        const projects = await getProjects();
+-        setProjectCount(projects.length);
++        const [summaryData, recentIssuesData] = await Promise.all([
++          getDashboardSummary(),
++          getRecentIssues(),
++        ]);
++        setSummary(summaryData);
++        setRecentIssues(recentIssuesData);
+       } catch (err) {
+-        console.error('Failed to fetch projects count for dashboard:', err);
+-        setProjectCount('Error');
++        setError(err.response?.data?.message || 'Failed to load dashboard data.');
+       } finally {
+         setLoading(false);
+       }
+     };
+ 
+-    fetchProjectsCount();
++    fetchDashboardData();
+   }, []);
+ 
+   const cards = [
+     {
+       title: 'Projects',
+-      value: loading ? '...' : projectCount,
++      value: loading ? '...' : summary?.projectCount ?? '—',
+       description: 'Monitor multiple applications',
+       icon: '▣',
+-      placeholder: false,
+     },
+     {
+       title: 'Issues',
+-      value: '—',
++      value: loading ? '...' : summary?.issueCount ?? '—',
+       description: 'Grouped error occurrences',
+       icon: '⚠',
+-      placeholder: true,
+     },
+     {
+       title: 'Error Events',
+-      value: '—',
++      value: loading ? '...' : summary?.eventCount ?? '—',
+       description: 'Individual error captures',
+       icon: '✕',
+-      placeholder: true,
+     },
+     {
+       title: 'AI Analyses',
+-      value: '—',
++      value: loading ? '...' : summary?.aiCount ?? '—',
+       description: 'Root-cause insights',
+       icon: '⚡',
+-      placeholder: true,
+     },
+   ];
+ 
+@@ -65,17 +67,11 @@ const DashboardPage = () => {
+         </div>
+       </header>
+ 
+-      <div className="notice-banner">
+-        <span className="notice-icon">ℹ</span>
+-        <p>
+-          Monitoring features will be added in upcoming stages. This dashboard is a
+-          preview of what&apos;s coming in Stages 2 and 3.
+-        </p>
+-      </div>
++      {error && <div className="alert alert-error">{error}</div>}
+ 
+       <div className="stats-grid">
+         {cards.map((card) => (
+-          <div key={card.title} className={`stat-card ${card.placeholder ? 'placeholder' : ''}`}>
++          <div key={card.title} className="stat-card">
+             <div className="stat-card-header">
+               <span className="stat-icon">{card.icon}</span>
+               <span className="stat-title">{card.title}</span>
+@@ -85,6 +81,43 @@ const DashboardPage = () => {
+           </div>
+         ))}
+       </div>
++
++      <div className="detail-card recent-issues-card">
++        <div className="ai-analysis-header">
++          <h2>Recent Issues</h2>
++          <Link to="/issues" className="project-view-link">
++            View all →
++          </Link>
++        </div>
++
++        {!loading && recentIssues.length === 0 ? (
++          <p className="section-desc">
++            No issues yet. Once your SDK reports errors, they'll show up here.
++          </p>
++        ) : (
++          <div className="issue-list">
++            {recentIssues.map((issue) => (
++              <Link key={issue._id} to={`/issues/${issue._id}`} className="issue-row">
++                <div className="issue-row-main">
++                  <span className={`severity-badge severity-${issue.severity}`}>
++                    {issue.severity}
++                  </span>
++                  <div className="issue-row-text">
++                    <span className="issue-title">{issue.title}</span>
++                    <span className="issue-meta">{issue.project?.name || 'Unknown project'}</span>
++                  </div>
++                </div>
++                <div className="issue-row-side">
++                  <span className={`status-badge status-${issue.status}`}>{issue.status}</span>
++                  <span className="issue-date">
++                    {new Date(issue.lastSeen).toLocaleDateString()}
++                  </span>
++                </div>
++              </Link>
++            ))}
++          </div>
++        )}
++      </div>
+     </div>
+   );
+ };
+diff --git a/client/src/pages/IssueDetailPage.jsx b/client/src/pages/IssueDetailPage.jsx
+new file mode 100644
+index 0000000..ba993c8
+--- /dev/null
++++ b/client/src/pages/IssueDetailPage.jsx
+@@ -0,0 +1,260 @@
++import { useState, useEffect } from 'react';
++import { useParams, Link } from 'react-router-dom';
++import {
++  getIssueById,
++  patchIssueStatus,
++  getIssueEvents,
++  postIssueAIAnalysis,
++} from '../api/issues';
++
++const AI_FIELDS = [
++  { key: 'summary', label: 'Summary' },
++  { key: 'probableRootCause', label: 'Probable Root Cause' },
++  { key: 'explanation', label: 'Explanation' },
++  { key: 'suggestedFix', label: 'Suggested Fix' },
++  { key: 'debuggingSteps', label: 'Debugging Steps' },
++  { key: 'preventionTips', label: 'Prevention Tips' },
++];
++
++const IssueDetailPage = () => {
++  const { id } = useParams();
++
++  const [issue, setIssue] = useState(null);
++  const [events, setEvents] = useState([]);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState('');
++  const [updatingStatus, setUpdatingStatus] = useState(false);
++  const [analyzing, setAnalyzing] = useState(false);
++  const [analysisError, setAnalysisError] = useState('');
++
++  const fetchAll = async () => {
++    try {
++      const [issueData, eventsData] = await Promise.all([
++        getIssueById(id),
++        getIssueEvents(id, 10),
++      ]);
++      setIssue(issueData);
++      setEvents(eventsData);
++    } catch (err) {
++      setError(err.response?.data?.message || 'Failed to load issue.');
++    } finally {
++      setLoading(false);
++    }
++  };
++
++  useEffect(() => {
++    fetchAll();
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [id]);
++
++  const handleToggleStatus = async () => {
++    if (!issue) return;
++    const nextStatus = issue.status === 'resolved' ? 'unresolved' : 'resolved';
++    setUpdatingStatus(true);
++    try {
++      const updated = await patchIssueStatus(id, nextStatus);
++      setIssue((prev) => ({ ...prev, status: updated.status }));
++    } catch (err) {
++      setError(err.response?.data?.message || 'Failed to update status.');
++    } finally {
++      setUpdatingStatus(false);
++    }
++  };
++
++  const handleAnalyze = async () => {
++    setAnalyzing(true);
++    setAnalysisError('');
++    try {
++      const analysis = await postIssueAIAnalysis(id);
++      setIssue((prev) => ({ ...prev, aiAnalysis: analysis }));
++    } catch (err) {
++      setAnalysisError(
++        err.response?.data?.message || 'AI analysis failed. Please try again.'
++      );
++    } finally {
++      setAnalyzing(false);
++    }
++  };
++
++  if (loading) {
++    return (
++      <div className="loading-screen">
++        <div className="loading-spinner"></div>
++        <p>Loading issue...</p>
++      </div>
++    );
++  }
++
++  if (!issue) {
++    return (
++      <div className="project-not-found">
++        <h2>Issue Not Found</h2>
++        <p>The requested issue could not be found or you do not have permission to view it.</p>
++        <Link to="/issues" className="btn btn-primary">
++          Back to Issues
++        </Link>
++      </div>
++    );
++  }
++
++  const hasAnalysis = issue.aiAnalysis && issue.aiAnalysis.summary;
++
++  return (
++    <div className="issue-detail-page">
++      <header className="page-header project-detail-header">
++        <div>
++          <Link to="/issues" className="back-link">
++            ← Back to Issues
++          </Link>
++          <div className="title-row">
++            <h1>{issue.title}</h1>
++            <span className={`severity-badge severity-${issue.severity}`}>
++              {issue.severity}
++            </span>
++            <span className={`status-badge status-${issue.status}`}>{issue.status}</span>
++          </div>
++          <p className="page-subtitle">
++            {issue.project?.name || 'Unknown project'} · {issue.occurrenceCount} occurrence
++            {issue.occurrenceCount === 1 ? '' : 's'} · last seen{' '}
++            {new Date(issue.lastSeen).toLocaleString()}
++          </p>
++        </div>
++        <button
++          onClick={handleToggleStatus}
++          className={`btn ${issue.status === 'resolved' ? 'btn-ghost' : 'btn-primary'}`}
++          disabled={updatingStatus}
++        >
++          {updatingStatus
++            ? 'Updating...'
++            : issue.status === 'resolved'
++            ? 'Reopen Issue'
++            : 'Mark as Resolved'}
++        </button>
++      </header>
++
++      {error && <div className="alert alert-error">{error}</div>}
++
++      <div className="project-detail-layout">
++        <div className="details-main-section">
++          {/* AI Analysis */}
++          <div className="detail-card ai-analysis-card">
++            <div className="ai-analysis-header">
++              <h2>AI Root-Cause Analysis</h2>
++              <button
++                onClick={handleAnalyze}
++                className="btn btn-primary"
++                disabled={analyzing}
++              >
++                {analyzing ? 'Analyzing...' : hasAnalysis ? 'Re-analyze' : 'Analyze with AI'}
++              </button>
++            </div>
++
++            {analysisError && <div className="alert alert-error">{analysisError}</div>}
++
++            {analyzing && (
++              <p className="section-desc">
++                Sending this issue's latest event to the AI service — this can take a few
++                seconds...
++              </p>
++            )}
++
++            {!analyzing && !hasAnalysis && !analysisError && (
++              <p className="section-desc">
++                No AI analysis yet for this issue. Click "Analyze with AI" to get a root-cause
++                suggestion from Groq.
++              </p>
++            )}
++
++            {!analyzing && hasAnalysis && (
++              <div className="ai-analysis-body">
++                {issue.aiAnalysis.confidence != null && (
++                  <div className="ai-confidence">
++                    Confidence: {Math.round(issue.aiAnalysis.confidence * 100)}%
++                  </div>
++                )}
++                {AI_FIELDS.map(
++                  ({ key, label }) =>
++                    issue.aiAnalysis[key] && (
++                      <div className="ai-field" key={key}>
++                        <span className="meta-label">{label}</span>
++                        <p>{issue.aiAnalysis[key]}</p>
++                      </div>
++                    )
++                )}
++                {issue.aiAnalysis.generatedAt && (
++                  <p className="issue-date">
++                    Generated {new Date(issue.aiAnalysis.generatedAt).toLocaleString()}
++                  </p>
++                )}
++              </div>
++            )}
++          </div>
++
++          {/* Recent Events */}
++          <div className="detail-card">
++            <h2>Recent Events</h2>
++            {events.length === 0 ? (
++              <p className="section-desc">No events recorded yet.</p>
++            ) : (
++              <div className="event-list">
++                {events.map((event) => (
++                  <div key={event._id} className="event-item">
++                    <div className="event-item-header">
++                      <span className="event-message">{event.message}</span>
++                      <span className="issue-date">
++                        {new Date(event.timestamp).toLocaleString()}
++                      </span>
++                    </div>
++                    <div className="event-item-meta">
++                      {event.url && <span>{event.url}</span>}
++                      {event.browser && <span>{event.browser}</span>}
++                      {event.operatingSystem && <span>{event.operatingSystem}</span>}
++                    </div>
++                    {event.stackTrace && (
++                      <div className="code-block-wrapper">
++                        <pre>
++                          <code>{event.stackTrace}</code>
++                        </pre>
++                      </div>
++                    )}
++                  </div>
++                ))}
++              </div>
++            )}
++          </div>
++        </div>
++
++        {/* Sidebar */}
++        <div className="details-side-section">
++          <div className="detail-card">
++            <h3>Issue Metadata</h3>
++            <div className="meta-grid">
++              <div className="meta-item">
++                <span className="meta-label">Error Type</span>
++                <span className="meta-val">{issue.errorType || '—'}</span>
++              </div>
++              <div className="meta-item">
++                <span className="meta-label">First Seen</span>
++                <span className="meta-val">
++                  {new Date(issue.firstSeen).toLocaleString()}
++                </span>
++              </div>
++              <div className="meta-item">
++                <span className="meta-label">Last Seen</span>
++                <span className="meta-val">
++                  {new Date(issue.lastSeen).toLocaleString()}
++                </span>
++              </div>
++              <div className="meta-item">
++                <span className="meta-label">Fingerprint</span>
++                <span className="meta-val fingerprint">{issue.fingerprint}</span>
++              </div>
++            </div>
++          </div>
++        </div>
++      </div>
++    </div>
++  );
++};
++
++export default IssueDetailPage;
+diff --git a/client/src/pages/IssuesPage.jsx b/client/src/pages/IssuesPage.jsx
+new file mode 100644
+index 0000000..bfbf7c2
+--- /dev/null
++++ b/client/src/pages/IssuesPage.jsx
+@@ -0,0 +1,117 @@
++import { useState, useEffect } from 'react';
++import { Link } from 'react-router-dom';
++import { getIssues } from '../api/issues';
++
++const IssuesPage = () => {
++  const [issues, setIssues] = useState([]);
++  const [total, setTotal] = useState(0);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState('');
++  const [status, setStatus] = useState('');
++  const [severity, setSeverity] = useState('');
++
++  useEffect(() => {
++    const fetchIssues = async () => {
++      setLoading(true);
++      try {
++        const params = {};
++        if (status) params.status = status;
++        if (severity) params.severity = severity;
++        const data = await getIssues(params);
++        setIssues(data.issues);
++        setTotal(data.total);
++      } catch (err) {
++        setError(err.response?.data?.message || 'Failed to load issues.');
++      } finally {
++        setLoading(false);
++      }
++    };
++
++    fetchIssues();
++  }, [status, severity]);
++
++  if (loading) {
++    return (
++      <div className="loading-screen">
++        <div className="loading-spinner"></div>
++        <p>Loading issues...</p>
++      </div>
++    );
++  }
++
++  return (
++    <div className="issues-page">
++      <header className="page-header project-header">
++        <div>
++          <h1>Issues</h1>
++          <p className="page-subtitle">
++            {total} grouped error{total === 1 ? '' : 's'} across your projects
++          </p>
++        </div>
++        <div className="issue-filters">
++          <select
++            className="form-select"
++            value={status}
++            onChange={(e) => setStatus(e.target.value)}
++          >
++            <option value="">All statuses</option>
++            <option value="unresolved">Unresolved</option>
++            <option value="resolved">Resolved</option>
++          </select>
++          <select
++            className="form-select"
++            value={severity}
++            onChange={(e) => setSeverity(e.target.value)}
++          >
++            <option value="">All severities</option>
++            <option value="low">Low</option>
++            <option value="medium">Medium</option>
++            <option value="high">High</option>
++            <option value="critical">Critical</option>
++          </select>
++        </div>
++      </header>
++
++      {error && <div className="alert alert-error">{error}</div>}
++
++      {issues.length === 0 ? (
++        <div className="empty-state">
++          <span className="empty-icon">⚠</span>
++          <h2>No issues found</h2>
++          <p>
++            {status || severity
++              ? 'No issues match the selected filters.'
++              : "Once your SDK reports errors, they'll show up here grouped by fingerprint."}
++          </p>
++        </div>
++      ) : (
++        <div className="issue-list">
++          {issues.map((issue) => (
++            <Link key={issue._id} to={`/issues/${issue._id}`} className="issue-row">
++              <div className="issue-row-main">
++                <span className={`severity-badge severity-${issue.severity}`}>
++                  {issue.severity}
++                </span>
++                <div className="issue-row-text">
++                  <span className="issue-title">{issue.title}</span>
++                  <span className="issue-meta">
++                    {issue.project?.name || 'Unknown project'} · {issue.errorType || 'Error'}
++                  </span>
++                </div>
++              </div>
++              <div className="issue-row-side">
++                <span className={`status-badge status-${issue.status}`}>{issue.status}</span>
++                <span className="issue-count">{issue.occurrenceCount}×</span>
++                <span className="issue-date">
++                  {new Date(issue.lastSeen).toLocaleDateString()}
++                </span>
++              </div>
++            </Link>
++          ))}
++        </div>
++      )}
++    </div>
++  );
++};
++
++export default IssuesPage;
+diff --git a/client/src/styles/global.css b/client/src/styles/global.css
+index c627a25..91664b1 100644
+--- a/client/src/styles/global.css
++++ b/client/src/styles/global.css
+@@ -892,3 +892,215 @@ a:hover {
+     grid-template-columns: 1fr;
+   }
+ }
++
++/* ===== Issues Page ===== */
++.issue-filters {
++  display: flex;
++  gap: 12px;
++}
++
++.issue-filters .form-select {
++  width: auto;
++  min-width: 160px;
++}
++
++.issue-list {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  margin-top: 20px;
++}
++
++.issue-row {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  gap: 16px;
++  background: var(--bg-card);
++  border: 1px solid var(--border-color);
++  border-radius: var(--radius);
++  padding: 16px 20px;
++  transition: border-color 0.2s, transform 0.2s;
++}
++
++.issue-row:hover {
++  border-color: var(--border-light);
++  transform: translateY(-1px);
++}
++
++.issue-row-main {
++  display: flex;
++  align-items: center;
++  gap: 14px;
++  min-width: 0;
++}
++
++.issue-row-text {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  min-width: 0;
++}
++
++.issue-title {
++  font-weight: 600;
++  color: var(--text-primary);
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.issue-meta {
++  font-size: 0.8rem;
++  color: var(--text-secondary);
++}
++
++.issue-row-side {
++  display: flex;
++  align-items: center;
++  gap: 14px;
++  flex-shrink: 0;
++}
++
++.issue-count {
++  font-size: 0.85rem;
++  color: var(--text-muted);
++  font-weight: 600;
++}
++
++.issue-date {
++  font-size: 0.75rem;
++  color: var(--text-muted);
++}
++
++/* ===== Severity / Status Badges ===== */
++.severity-badge {
++  display: inline-block;
++  font-size: 0.7rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  padding: 4px 10px;
++  border-radius: 20px;
++  letter-spacing: 0.5px;
++  flex-shrink: 0;
++}
++
++.severity-low {
++  background: rgba(63, 185, 80, 0.15);
++  color: var(--success);
++  border: 1px solid rgba(63, 185, 80, 0.3);
++}
++
++.severity-medium {
++  background: rgba(210, 153, 34, 0.15);
++  color: var(--warning);
++  border: 1px solid rgba(210, 153, 34, 0.3);
++}
++
++.severity-high {
++  background: rgba(248, 129, 73, 0.15);
++  color: #f88149;
++  border: 1px solid rgba(248, 129, 73, 0.3);
++}
++
++.severity-critical {
++  background: rgba(248, 81, 73, 0.15);
++  color: var(--error);
++  border: 1px solid rgba(248, 81, 73, 0.3);
++}
++
++.status-badge {
++  display: inline-block;
++  font-size: 0.7rem;
++  font-weight: 600;
++  text-transform: uppercase;
++  padding: 4px 10px;
++  border-radius: 4px;
++  letter-spacing: 0.5px;
++  flex-shrink: 0;
++}
++
++.status-unresolved {
++  background: rgba(88, 166, 255, 0.15);
++  color: var(--accent);
++  border: 1px solid rgba(88, 166, 255, 0.3);
++}
++
++.status-resolved {
++  background: rgba(63, 185, 80, 0.15);
++  color: var(--success);
++  border: 1px solid rgba(63, 185, 80, 0.3);
++}
++
++/* ===== Issue Detail / AI Analysis ===== */
++.ai-analysis-header {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  margin-bottom: 12px;
++}
++
++.ai-analysis-body {
++  display: flex;
++  flex-direction: column;
++  gap: 16px;
++}
++
++.ai-confidence {
++  font-size: 0.8rem;
++  font-weight: 600;
++  color: var(--accent);
++}
++
++.ai-field p {
++  margin-top: 4px;
++  color: var(--text-primary);
++  font-size: 0.9rem;
++  line-height: 1.5;
++  white-space: pre-wrap;
++}
++
++.event-list {
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++  margin-top: 16px;
++}
++
++.event-item {
++  border: 1px solid var(--border-color);
++  border-radius: var(--radius);
++  padding: 14px 16px;
++}
++
++.event-item-header {
++  display: flex;
++  justify-content: space-between;
++  gap: 12px;
++  margin-bottom: 6px;
++}
++
++.event-message {
++  font-weight: 500;
++  color: var(--text-primary);
++  font-size: 0.9rem;
++}
++
++.event-item-meta {
++  display: flex;
++  gap: 12px;
++  flex-wrap: wrap;
++  font-size: 0.75rem;
++  color: var(--text-muted);
++  margin-bottom: 8px;
++}
++
++.fingerprint {
++  font-family: monospace;
++  font-size: 0.75rem;
++  word-break: break-all;
++}
++
++.recent-issues-card {
++  margin-top: 24px;
++}
+diff --git a/server/package-lock.json b/server/package-lock.json
+index d9b8158..65dcbab 100644
+--- a/server/package-lock.json
++++ b/server/package-lock.json
+@@ -9,6 +9,7 @@
+       "version": "1.0.0",
+       "license": "MIT",
+       "dependencies": {
++        "axios": "^1.18.1",
+         "bcryptjs": "^2.4.3",
+         "cors": "^2.8.5",
+         "dotenv": "^16.4.7",
+@@ -59,6 +60,41 @@
+         "node": ">= 0.6"
+       }
+     },
++    "node_modules/agent-base": {
++      "version": "6.0.2",
++      "resolved": "https://registry.npmjs.org/agent-base/-/agent-base-6.0.2.tgz",
++      "integrity": "sha512-RZNwNclF7+MS/8bDg70amg32dyeZGZxiDuQmZxKLAlQjr3jGyLx+4Kkk58UO7D2QdgFIQCovuSuZESne6RG6XQ==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "4"
++      },
++      "engines": {
++        "node": ">= 6.0.0"
++      }
++    },
++    "node_modules/agent-base/node_modules/debug": {
++      "version": "4.4.3",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
++      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/agent-base/node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "license": "MIT"
++    },
+     "node_modules/anymatch": {
+       "version": "3.1.3",
+       "resolved": "https://registry.npmjs.org/anymatch/-/anymatch-3.1.3.tgz",
+@@ -79,6 +115,24 @@
+       "integrity": "sha512-PCVAQswWemu6UdxsDFFX/+gVeYqKAod3D3UVm91jHwynguOwAvYPhx8nNlM++NqRcK6CxxpUafjmhIdKiHibqg==",
+       "license": "MIT"
+     },
++    "node_modules/asynckit": {
++      "version": "0.4.0",
++      "resolved": "https://registry.npmjs.org/asynckit/-/asynckit-0.4.0.tgz",
++      "integrity": "sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==",
++      "license": "MIT"
++    },
++    "node_modules/axios": {
++      "version": "1.18.1",
++      "resolved": "https://registry.npmjs.org/axios/-/axios-1.18.1.tgz",
++      "integrity": "sha512-3nTvFlvpn9Zu/RkHUqtc7/+al4UpRW5az71ap5zccp6e8RAYEzhMTecX8Dz1wWDYrPpUoB1HAQEGEAEvUr7S9g==",
++      "license": "MIT",
++      "dependencies": {
++        "follow-redirects": "^1.16.0",
++        "form-data": "^4.0.5",
++        "https-proxy-agent": "^5.0.1",
++        "proxy-from-env": "^2.1.0"
++      }
++    },
+     "node_modules/balanced-match": {
+       "version": "4.0.4",
+       "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-4.0.4.tgz",
+@@ -236,6 +290,18 @@
+         "fsevents": "~2.3.2"
+       }
+     },
++    "node_modules/combined-stream": {
++      "version": "1.0.8",
++      "resolved": "https://registry.npmjs.org/combined-stream/-/combined-stream-1.0.8.tgz",
++      "integrity": "sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==",
++      "license": "MIT",
++      "dependencies": {
++        "delayed-stream": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
+     "node_modules/content-disposition": {
+       "version": "0.5.4",
+       "resolved": "https://registry.npmjs.org/content-disposition/-/content-disposition-0.5.4.tgz",
+@@ -298,6 +364,15 @@
+         "ms": "2.0.0"
+       }
+     },
++    "node_modules/delayed-stream": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/delayed-stream/-/delayed-stream-1.0.0.tgz",
++      "integrity": "sha512-ZySD7Nf91aLB0RxL4KGrKHBXl7Eds1DAmEdcoVawXnLD7SDhpNgtuII2aAkg7a7QS41jxPSZ17p4VdGnMHk3MQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.4.0"
++      }
++    },
+     "node_modules/depd": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/depd/-/depd-2.0.0.tgz",
+@@ -397,6 +472,21 @@
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/es-set-tostringtag": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/es-set-tostringtag/-/es-set-tostringtag-2.1.0.tgz",
++      "integrity": "sha512-j6vWzfrGVfyXxge+O0x5sh6cvxAog0a/4Rdd2K36zCMV5eJ+/+tOAngRO8cODMNWbVRdVlmGZQL2YS3yR8bIUA==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.6",
++        "has-tostringtag": "^1.0.2",
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
+     "node_modules/escape-html": {
+       "version": "1.0.3",
+       "resolved": "https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz",
+@@ -504,6 +594,42 @@
+         "node": ">= 0.8"
+       }
+     },
++    "node_modules/follow-redirects": {
++      "version": "1.16.0",
++      "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.0.tgz",
++      "integrity": "sha512-y5rN/uOsadFT/JfYwhxRS5R7Qce+g3zG97+JrtFZlC9klX/W5hD7iiLzScI4nZqUS7DNUdhPgw4xI8W2LuXlUw==",
++      "funding": [
++        {
++          "type": "individual",
++          "url": "https://github.com/sponsors/RubenVerborgh"
++        }
++      ],
++      "license": "MIT",
++      "engines": {
++        "node": ">=4.0"
++      },
++      "peerDependenciesMeta": {
++        "debug": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/form-data": {
++      "version": "4.0.6",
++      "resolved": "https://registry.npmjs.org/form-data/-/form-data-4.0.6.tgz",
++      "integrity": "sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==",
++      "license": "MIT",
++      "dependencies": {
++        "asynckit": "^0.4.0",
++        "combined-stream": "^1.0.8",
++        "es-set-tostringtag": "^2.1.0",
++        "hasown": "^2.0.4",
++        "mime-types": "^2.1.35"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
+     "node_modules/forwarded": {
+       "version": "0.2.0",
+       "resolved": "https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz",
+@@ -630,6 +756,21 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/has-tostringtag": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/has-tostringtag/-/has-tostringtag-1.0.2.tgz",
++      "integrity": "sha512-NqADB8VjPFLM2V0VvHUewwwsw0ZWBaIdgo+ieHtK3hasLz4qeCRjYcqfB6AQrBggRKppKF8L52/VqdVsO47Dlw==",
++      "license": "MIT",
++      "dependencies": {
++        "has-symbols": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
+     "node_modules/hasown": {
+       "version": "2.0.4",
+       "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz",
+@@ -674,6 +815,42 @@
+         "url": "https://opencollective.com/express"
+       }
+     },
++    "node_modules/https-proxy-agent": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-5.0.1.tgz",
++      "integrity": "sha512-dFcAjpTQFgoLMzC2VwU+C/CbS7uRL0lWmxDITmqm7C+7F0Odmj6s9l6alZc6AELXhrnggM2CeWSXHGOdX2YtwA==",
++      "license": "MIT",
++      "dependencies": {
++        "agent-base": "6",
++        "debug": "4"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
++    "node_modules/https-proxy-agent/node_modules/debug": {
++      "version": "4.4.3",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
++      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/https-proxy-agent/node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "license": "MIT"
++    },
+     "node_modules/iconv-lite": {
+       "version": "0.4.24",
+       "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.4.24.tgz",
+@@ -1226,6 +1403,15 @@
+         "node": ">= 0.10"
+       }
+     },
++    "node_modules/proxy-from-env": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-2.1.0.tgz",
++      "integrity": "sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10"
++      }
++    },
+     "node_modules/pstree.remy": {
+       "version": "1.1.8",
+       "resolved": "https://registry.npmjs.org/pstree.remy/-/pstree.remy-1.1.8.tgz",
+diff --git a/server/package.json b/server/package.json
+index d88b45c..732df85 100644
+--- a/server/package.json
++++ b/server/package.json
+@@ -8,9 +8,14 @@
+     "dev": "nodemon src/server.js",
+     "start": "node src/server.js"
+   },
+-  "keywords": ["bugpulse", "error-monitoring", "express"],
++  "keywords": [
++    "bugpulse",
++    "error-monitoring",
++    "express"
++  ],
+   "license": "MIT",
+   "dependencies": {
++    "axios": "^1.18.1",
+     "bcryptjs": "^2.4.3",
+     "cors": "^2.8.5",
+     "dotenv": "^16.4.7",
+diff --git a/server/src/app.js b/server/src/app.js
+index 57e88e6..211d8d3 100644
+--- a/server/src/app.js
++++ b/server/src/app.js
+@@ -54,6 +54,7 @@ app.use('/api/auth', authRoutes);
+ app.use('/api/projects', projectRoutes);
+ app.use('/api/events', eventRoutes);
+ app.use('/api/issues', issueRoutes);
++app.use('/api/dashboard', dashboardRoutes);
+ 
+ app.use(notFoundMiddleware);
+ app.use(errorMiddleware);
+diff --git a/server/src/services/groq.service.js b/server/src/services/groq.service.js
+index edd9ec6..dc0f0c4 100644
+--- a/server/src/services/groq.service.js
++++ b/server/src/services/groq.service.js
+@@ -27,7 +27,8 @@ class GroqService {
+       const response = await axios.post(`${this.baseUrl}/analyze-error`, payload, {
+         timeout: 15000,
+       });
+-      return response.data?.data?.analysis || response.data;
++      // FastAPI's /analyze-error returns { analysis: { summary, probableRootCause, ... } }
++      return response.data.analysis;
+     } catch (err) {
+       // Wrap any error to a consistent API error for the controller.
+       const message = err.response?.data?.message || err.message || 'AI analysis failed';
+diff --git a/server/src/services/issue.service.js b/server/src/services/issue.service.js
+index 777fa3a..0559bce 100644
+--- a/server/src/services/issue.service.js
++++ b/server/src/services/issue.service.js
+@@ -3,6 +3,7 @@ import Project from '../models/Project.js';
+ 
+ import ErrorEvent from '../models/ErrorEvent.js';
+ import ApiError from '../utils/ApiError.js';
++import groqService from './groq.service.js';
+ 
+ /**
+  * Verify that the project belongs to the authenticated user.
+@@ -78,15 +79,16 @@ export const getIssue = async (req, res) => {
+   const { id } = req.params;
+   const userId = req.user.id;
+ 
+-  const issue = await Issue.findById(id).populate('project', 'name');
++  const issue = await Issue.findById(id)
++    .populate('project', 'name')
++    .populate('latestEvent');
+   if (!issue) throw new ApiError(404, 'Issue not found');
+ 
+   // Verify ownership via the issue's project
+   await verifyProjectOwnership(issue.project._id, userId);
+ 
+-  // Populate latest event and AI analysis optionally
+-  await issue.populate('latestEvent').execPopulate();
+-  await issue.populate('aiAnalysis').execPopulate();
++  // Note: aiAnalysis is an embedded subdocument on Issue (not a ref),
++  // so it's already included — no populate needed for it.
+ 
+   res.status(200).json({ success: true, data: issue });
+ };
+@@ -129,7 +131,6 @@ export const getRecentEvents = async (req, res) => {
+ export const triggerAIAnalysis = async (req, res) => {
+   const { id } = req.params; // issue id
+   const userId = req.user.id;
+-  const { groqService } = req.app.locals; // injected later
+ 
+   const issue = await Issue.findById(id);
+   if (!issue) throw new ApiError(404, 'Issue not found');
+@@ -141,13 +142,13 @@ export const triggerAIAnalysis = async (req, res) => {
+     throw new ApiError(400, 'No event data available for analysis');
+   }
+ 
+-  // Call the AI service
++  // Call the AI service (imported singleton, not app.locals)
+   const analysisResult = await groqService.analyzeError(latestEvent);
+ 
+-  // Save analysis in AIAnalysis collection
+-  const aiDoc = await AIAnalysis.create({ issue: issue._id, analysis: analysisResult });
+-  issue.aiAnalysis = aiDoc._id;
++  // aiAnalysis is an embedded subdocument on Issue (see models/Issue.js) —
++  // save it directly rather than creating a separate AIAnalysis document.
++  issue.aiAnalysis = { ...analysisResult, generatedAt: new Date() };
+   await issue.save();
+ 
+-  res.status(200).json({ success: true, data: analysisResult });
++  res.status(200).json({ success: true, data: issue.aiAnalysis });
+ };

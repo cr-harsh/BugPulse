@@ -35,7 +35,8 @@ const BugPulse = {
     isInitialized = true;
 
     // 1. Capture global uncaught runtime errors
-    console.log('[BugPulse SDK] Global error captured:', event.message);
+    window.addEventListener('error', (event) => {
+      console.log('[BugPulse SDK] Global error captured:', event.message);
       // If error object is not present, construct one from message/filename/lineno
       if (!event.error) {
         const fallbackError = new Error(event.message || 'Unknown global error');
@@ -97,6 +98,8 @@ const BugPulse = {
       };
 
       console.log('[BugPulse SDK] Sending payload:', payload);
+
+      const response = await fetch(config.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
