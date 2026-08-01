@@ -38,32 +38,32 @@ const ErrorsOverTimeChart = ({ data }) => {
       <AreaChart data={data} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
         <defs>
           <linearGradient id="errorsGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#58a6ff" stopOpacity={0.35} />
-            <stop offset="100%" stopColor="#58a6ff" stopOpacity={0} />
+            <stop offset="0%" stopColor="#ff6a3d" stopOpacity={0.32} />
+            <stop offset="100%" stopColor="#ff6a3d" stopOpacity={0} />
           </linearGradient>
         </defs>
-        <CartesianGrid stroke="#2d333b" strokeDasharray="3 3" vertical={false} />
+        <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="4 4" vertical={false} />
         <XAxis
           dataKey="_id"
           tickFormatter={formatDateLabel}
-          stroke="#6e7681"
-          tick={{ fontSize: 11, fill: '#8b949e' }}
-          axisLine={{ stroke: '#2d333b' }}
+          stroke="rgba(255,255,255,0.08)"
+          tick={{ fontSize: 11, fill: '#646d80' }}
+          axisLine={{ stroke: 'rgba(255,255,255,0.06)' }}
           tickLine={false}
         />
         <YAxis
           allowDecimals={false}
-          stroke="#6e7681"
-          tick={{ fontSize: 11, fill: '#8b949e' }}
+          stroke="rgba(255,255,255,0.08)"
+          tick={{ fontSize: 11, fill: '#646d80' }}
           axisLine={false}
           tickLine={false}
           width={30}
         />
-        <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#3d4450', strokeWidth: 1 }} />
+        <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'rgba(255,106,61,0.45)', strokeWidth: 1, strokeDasharray: '4 4' }} />
         <Area
           type="monotone"
           dataKey="count"
-          stroke="#58a6ff"
+          stroke="#ff6a3d"
           strokeWidth={2}
           fill="url(#errorsGradient)"
         />

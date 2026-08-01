@@ -9,10 +9,10 @@ import {
 
 // Matches the severity-badge colors in global.css
 const SEVERITY_COLORS = {
-  low: "#3fb950",
-  medium: "#d29922",
-  high: "#f88149",
-  critical: "#f85149",
+  low: "#3ecf8e",
+  medium: "#e2b341",
+  high: "#ff9a5c",
+  critical: "#f0616d",
 };
 
 const SEVERITY_ORDER = ["low", "medium", "high", "critical"];
@@ -60,15 +60,16 @@ const SeverityDistributionChart = ({ data }) => {
             nameKey="name"
             cx="50%"
             cy="50%"
-            innerRadius={55}
-            outerRadius={85}
+            innerRadius={58}
+            outerRadius={86}
             paddingAngle={3}
           >
             {chartData.map((entry) => (
               <Cell
                 key={entry.name}
                 fill={SEVERITY_COLORS[entry.name]}
-                stroke="none"
+                stroke="#0f1117"
+                strokeWidth={2}
               />
             ))}
           </Pie>
@@ -81,7 +82,7 @@ const SeverityDistributionChart = ({ data }) => {
             formatter={(value) => (
               <span
                 style={{
-                  color: "#8b949e",
+                  color: "#9aa3b4",
                   fontSize: "0.8rem",
                   textTransform: "capitalize",
                 }}

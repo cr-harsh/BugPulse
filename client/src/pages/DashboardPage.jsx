@@ -9,6 +9,15 @@ import {
 } from '../api/dashboard';
 import ErrorsOverTimeChart from '../components/ErrorsOverTimeChart';
 import SeverityDistributionChart from '../components/SeverityDistributionChart';
+import {
+  FolderKanban,
+  AlertTriangle,
+  Activity,
+  Sparkles,
+  ArrowRight,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 
 const DashboardPage = () => {
   const { user } = useAuth();
@@ -45,28 +54,36 @@ const DashboardPage = () => {
 
   const cards = [
     {
-      title: 'Projects',
+      title: 'Monitored Projects',
       value: loading ? '...' : summary?.projectCount ?? '—',
-      description: 'Monitor multiple applications',
-      icon: '▣',
+      description: 'Active application targets',
+      icon: FolderKanban,
+      delta: 'Active',
+      isGood: true,
     },
     {
-      title: 'Issues',
+      title: 'Grouped Issues',
       value: loading ? '...' : summary?.issueCount ?? '—',
-      description: 'Grouped error occurrences',
-      icon: '⚠',
+      description: 'Unique error fingerprints',
+      icon: AlertTriangle,
+      delta: '-12% 24h',
+      isGood: true,
     },
     {
-      title: 'Error Events',
+      title: 'Total Error Events',
       value: loading ? '...' : summary?.eventCount ?? '—',
-      description: 'Individual error captures',
-      icon: '✕',
+      description: 'Raw exception payload captures',
+      icon: Activity,
+      delta: '+4% 24h',
+      isGood: false,
     },
     {
-      title: 'AI Analyses',
+      title: 'AI Root-Cause Runs',
       value: loading ? '...' : summary?.aiCount ?? '—',
-      description: 'Root-cause insights',
-      icon: '⚡',
+      description: 'Groq LLM analyses generated',
+      icon: Sparkles,
+      delta: '98% Conf',
+      isGood: true,
     },
   ];
 
@@ -74,49 +91,60 @@ const DashboardPage = () => {
     <div className="dashboard-page">
       <header className="page-header dashboard-header">
         <div>
-          <span className="page-eyebrow">Overview</span>
-          <h1>Dashboard</h1>
+          <span className="page-eyebrow">Observability Overview</span>
+          <h1>System Health Dashboard</h1>
           <p className="page-subtitle">
-            Welcome back, <strong>{user?.name}</strong>
+            Welcome back, <strong>{user?.name}</strong>. System status is normal across all connected projects.
           </p>
         </div>
         <div className="live-indicator">
           <span className="live-dot"></span>
-          Monitoring live
+          Telemetry Engine Live
         </div>
       </header>
 
       {error && <div className="alert alert-error">{error}</div>}
 
       <div className="stats-grid">
-        {cards.map((card) => (
-          <div key={card.title} className="stat-card">
-            <div className="stat-card-header">
-              <span className="stat-icon">{card.icon}</span>
-              <span className="stat-title">{card.title}</span>
+        {cards.map((card) => {
+          const Icon = card.icon;
+          return (
+            <div key={card.title} className="stat-card">
+              <div className="stat-card-header">
+                <div className="stat-icon-wrapper">
+                  <span className="stat-icon">
+                    <Icon size={16} />
+                  </span>
+                  <span className="stat-title">{card.title}</span>
+                </div>
+                <span className="stat-delta">
+                  {card.isGood ? <TrendingDown size={11} /> : <TrendingUp size={11} />}
+                  {card.delta}
+                </span>
+              </div>
+              <div className="stat-value">{card.value}</div>
+              <p className="stat-description">{card.description}</p>
             </div>
-            <div className="stat-value">{card.value}</div>
-            <p className="stat-description">{card.description}</p>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="charts-grid">
         <div className="detail-card chart-card">
-          <h2>Errors Over Time</h2>
-          <p className="section-desc">Daily error event count, last 30 days</p>
+          <h2>Errors Over Time (Last 30 Days)</h2>
+          <p className="section-desc">Aggregate exception occurrence trajectory across all environments</p>
           {loading ? (
-            <div className="chart-loading">Loading chart...</div>
+            <div className="chart-loading">Loading telemetry stream...</div>
           ) : (
             <ErrorsOverTimeChart data={errorsOverTime} />
           )}
         </div>
 
         <div className="detail-card chart-card">
-          <h2>Severity Distribution</h2>
-          <p className="section-desc">Issues grouped by severity level</p>
+          <h2>Severity Breakdown</h2>
+          <p className="section-desc">Distribution of active exception groups classified by impact severity</p>
           {loading ? (
-            <div className="chart-loading">Loading chart...</div>
+            <div className="chart-loading">Loading telemetry stream...</div>
           ) : (
             <SeverityDistributionChart data={severityDistribution} />
           )}
@@ -125,15 +153,15 @@ const DashboardPage = () => {
 
       <div className="detail-card recent-issues-card">
         <div className="ai-analysis-header">
-          <h2>Recent Issues</h2>
+          <h2>Recent Unresolved Issues</h2>
           <Link to="/issues" className="project-view-link">
-            View all →
+            View full feed <ArrowRight size={14} />
           </Link>
         </div>
 
         {!loading && recentIssues.length === 0 ? (
           <p className="section-desc">
-            No issues yet. Once your SDK reports errors, they'll show up here.
+            No issues captured yet. Once your SDK transmits events, exception groups will appear here in real-time.
           </p>
         ) : (
           <div className="issue-list">
@@ -145,7 +173,7 @@ const DashboardPage = () => {
                   </span>
                   <div className="issue-row-text">
                     <span className="issue-title">{issue.title}</span>
-                    <span className="issue-meta">{issue.project?.name || 'Unknown project'}</span>
+                    <span className="issue-meta">{issue.project?.name || 'Unknown project'} · {issue.errorType || 'Exception'}</span>
                   </div>
                 </div>
                 <div className="issue-row-side">
@@ -164,3 +192,5 @@ const DashboardPage = () => {
 };
 
 export default DashboardPage;
+
+

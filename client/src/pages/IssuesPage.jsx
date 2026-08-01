@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getIssues } from '../api/issues';
+import { AlertTriangle, Search, Filter } from 'lucide-react';
 
 const IssuesPage = () => {
   const [issues, setIssues] = useState([]);
@@ -9,6 +10,7 @@ const IssuesPage = () => {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [severity, setSeverity] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     const fetchIssues = async () => {
@@ -30,6 +32,17 @@ const IssuesPage = () => {
     fetchIssues();
   }, [status, severity]);
 
+  const filteredIssues = issues.filter((issue) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      issue.title.toLowerCase().includes(q) ||
+      (issue.errorType && issue.errorType.toLowerCase().includes(q)) ||
+      (issue.project?.name && issue.project.name.toLowerCase().includes(q)) ||
+      (issue.fingerprint && issue.fingerprint.toLowerCase().includes(q))
+    );
+  });
+
   if (loading) {
     return (
       <div className="loading-screen">
@@ -43,12 +56,28 @@ const IssuesPage = () => {
     <div className="issues-page">
       <header className="page-header project-header">
         <div>
+          <span className="page-eyebrow">Exception Feed</span>
           <h1>Issues</h1>
           <p className="page-subtitle">
             {total} grouped error{total === 1 ? '' : 's'} across your projects
           </p>
         </div>
+      </header>
+
+      <div className="toolbar">
+        <div className="search-input-wrapper">
+          <Search size={16} className="search-icon" />
+          <input
+            type="text"
+            className="search-input"
+            placeholder="Search by title, error type, fingerprint, or project..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+
         <div className="issue-filters">
+          <Filter size={15} style={{ color: 'var(--text-muted)' }} />
           <select
             className="form-select"
             value={status}
@@ -70,23 +99,25 @@ const IssuesPage = () => {
             <option value="critical">Critical</option>
           </select>
         </div>
-      </header>
+      </div>
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {issues.length === 0 ? (
+      {filteredIssues.length === 0 ? (
         <div className="empty-state">
-          <span className="empty-icon">⚠</span>
+          <div className="empty-icon">
+            <AlertTriangle size={24} />
+          </div>
           <h2>No issues found</h2>
           <p>
-            {status || severity
-              ? 'No issues match the selected filters.'
+            {status || severity || searchQuery
+              ? 'No issues match the selected search or filters.'
               : "Once your SDK reports errors, they'll show up here grouped by fingerprint."}
           </p>
         </div>
       ) : (
         <div className="issue-list">
-          {issues.map((issue) => (
+          {filteredIssues.map((issue) => (
             <Link key={issue._id} to={`/issues/${issue._id}`} className="issue-row">
               <div className="issue-row-main">
                 <span className={`severity-badge severity-${issue.severity}`}>
@@ -115,3 +146,4 @@ const IssuesPage = () => {
 };
 
 export default IssuesPage;
+

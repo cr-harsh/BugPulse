@@ -6,14 +6,28 @@ import {
   getIssueEvents,
   postIssueAIAnalysis,
 } from '../api/issues';
+import {
+  ArrowLeft,
+  Sparkles,
+  CheckCircle2,
+  RotateCcw,
+  Loader2,
+  Globe,
+  Monitor,
+  Smartphone,
+  Copy,
+  Check,
+  Cpu,
+  Fingerprint,
+} from 'lucide-react';
 
 const AI_FIELDS = [
   { key: 'summary', label: 'Summary' },
   { key: 'probableRootCause', label: 'Probable Root Cause' },
   { key: 'explanation', label: 'Explanation' },
-  { key: 'suggestedFix', label: 'Suggested Fix' },
-  { key: 'debuggingSteps', label: 'Debugging Steps' },
-  { key: 'preventionTips', label: 'Prevention Tips' },
+  { key: 'suggestedFix', label: 'Suggested Code Fix' },
+  { key: 'debuggingSteps', label: 'Recommended Debugging Steps' },
+  { key: 'preventionTips', label: 'Prevention & Safety Rules' },
 ];
 
 const IssueDetailPage = () => {
@@ -26,6 +40,7 @@ const IssueDetailPage = () => {
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
+  const [copiedTraceId, setCopiedTraceId] = useState(null);
 
   const fetchAll = async () => {
     try {
@@ -76,11 +91,21 @@ const IssueDetailPage = () => {
     }
   };
 
+  const handleCopyTrace = async (eventId, trace) => {
+    try {
+      await navigator.clipboard.writeText(trace);
+      setCopiedTraceId(eventId);
+      setTimeout(() => setCopiedTraceId(null), 2000);
+    } catch (err) {
+      console.error('Failed to copy stack trace:', err);
+    }
+  };
+
   if (loading) {
     return (
       <div className="loading-screen">
         <div className="loading-spinner"></div>
-        <p>Loading issue...</p>
+        <p>Analyzing exception telemetry...</p>
       </div>
     );
   }
@@ -88,10 +113,10 @@ const IssueDetailPage = () => {
   if (!issue) {
     return (
       <div className="project-not-found">
-        <h2>Issue Not Found</h2>
-        <p>The requested issue could not be found or you do not have permission to view it.</p>
+        <h2>Exception Group Not Found</h2>
+        <p>The requested issue fingerprint could not be located in your organization.</p>
         <Link to="/issues" className="btn btn-primary">
-          Back to Issues
+          Return to Feed
         </Link>
       </div>
     );
@@ -104,7 +129,7 @@ const IssueDetailPage = () => {
       <header className="page-header project-detail-header">
         <div>
           <Link to="/issues" className="back-link">
-            ← Back to Issues
+            <ArrowLeft size={14} /> Back to Exception Feed
           </Link>
           <div className="title-row">
             <h1>{issue.title}</h1>
@@ -115,7 +140,7 @@ const IssueDetailPage = () => {
           </div>
           <p className="page-subtitle">
             {issue.project?.name || 'Unknown project'} · {issue.occurrenceCount} occurrence
-            {issue.occurrenceCount === 1 ? '' : 's'} · last seen{' '}
+            {issue.occurrenceCount === 1 ? '' : 's'} · last captured{' '}
             {new Date(issue.lastSeen).toLocaleString()}
           </p>
         </div>
@@ -124,11 +149,19 @@ const IssueDetailPage = () => {
           className={`btn ${issue.status === 'resolved' ? 'btn-ghost' : 'btn-primary'}`}
           disabled={updatingStatus}
         >
-          {updatingStatus
-            ? 'Updating...'
-            : issue.status === 'resolved'
-            ? 'Reopen Issue'
-            : 'Mark as Resolved'}
+          {updatingStatus ? (
+            <>
+              <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> Updating...
+            </>
+          ) : issue.status === 'resolved' ? (
+            <>
+              <RotateCcw size={15} /> Reopen Issue
+            </>
+          ) : (
+            <>
+              <CheckCircle2 size={15} /> Mark as Resolved
+            </>
+          )}
         </button>
       </header>
 
@@ -136,65 +169,85 @@ const IssueDetailPage = () => {
 
       <div className="project-detail-layout">
         <div className="details-main-section">
-          {/* AI Analysis */}
-          <div className="detail-card ai-analysis-card">
-            <div className="ai-analysis-header">
-              <h2>AI Root-Cause Analysis</h2>
-              <button
-                onClick={handleAnalyze}
-                className="btn btn-primary"
-                disabled={analyzing}
-              >
-                {analyzing ? 'Analyzing...' : hasAnalysis ? 'Re-analyze' : 'Analyze with AI'}
-              </button>
-            </div>
-
-            {analysisError && <div className="alert alert-error">{analysisError}</div>}
-
-            {analyzing && (
-              <p className="section-desc">
-                Sending this issue's latest event to the AI service — this can take a few
-                seconds...
-              </p>
-            )}
-
-            {!analyzing && !hasAnalysis && !analysisError && (
-              <p className="section-desc">
-                No AI analysis yet for this issue. Click "Analyze with AI" to get a root-cause
-                suggestion from Groq.
-              </p>
-            )}
-
-            {!analyzing && hasAnalysis && (
-              <div className="ai-analysis-body">
-                {issue.aiAnalysis.confidence != null && (
-                  <div className="ai-confidence">
-                    Confidence: {Math.round(issue.aiAnalysis.confidence * 100)}%
-                  </div>
-                )}
-                {AI_FIELDS.map(
-                  ({ key, label }) =>
-                    issue.aiAnalysis[key] && (
-                      <div className="ai-field" key={key}>
-                        <span className="meta-label">{label}</span>
-                        <p>{issue.aiAnalysis[key]}</p>
-                      </div>
-                    )
-                )}
-                {issue.aiAnalysis.generatedAt && (
-                  <p className="issue-date">
-                    Generated {new Date(issue.aiAnalysis.generatedAt).toLocaleString()}
-                  </p>
-                )}
+          {/* Sentry-Grade Glowing AI Assistant Card */}
+          <div className="ai-assistant-frame">
+            <div className="ai-assistant-card">
+              <div className="ai-analysis-header">
+                <h2>
+                  <Sparkles size={18} style={{ color: 'var(--signal)', display: 'inline', marginRight: '6px' }} />
+                  AI Root-Cause Assistant
+                  <span className="coming-soon" style={{ color: 'var(--signal)', background: 'var(--signal-soft)', borderColor: 'var(--signal-glow)' }}>
+                    <Cpu size={10} style={{ display: 'inline', marginRight: '3px' }} /> Groq Llama3 70B
+                  </span>
+                </h2>
+                <button
+                  onClick={handleAnalyze}
+                  className="btn btn-primary"
+                  disabled={analyzing}
+                >
+                  {analyzing ? (
+                    <>
+                      <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> Diagnosing...
+                    </>
+                  ) : hasAnalysis ? (
+                    <>
+                      <Sparkles size={15} /> Re-analyze Trace
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} /> Analyze with AI
+                    </>
+                  )}
+                </button>
               </div>
-            )}
+
+              {analysisError && <div className="alert alert-error">{analysisError}</div>}
+
+              {analyzing && (
+                <p className="section-desc" style={{ color: 'var(--signal)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                  Synthesizing stack frames and generating root-cause resolution with Groq LLM engine...
+                </p>
+              )}
+
+              {!analyzing && !hasAnalysis && !analysisError && (
+                <p className="section-desc">
+                  No automated root-cause analysis generated for this fingerprint. Trigger AI analysis to generate diagnosis & code fix suggestions.
+                </p>
+              )}
+
+              {!analyzing && hasAnalysis && (
+                <div className="ai-analysis-body">
+                  {issue.aiAnalysis.confidence != null && (
+                    <div className="ai-confidence">
+                      <Sparkles size={13} />
+                      AI Diagnosis Confidence: {Math.round(issue.aiAnalysis.confidence * 100)}%
+                    </div>
+                  )}
+                  {AI_FIELDS.map(
+                    ({ key, label }) =>
+                      issue.aiAnalysis[key] && (
+                        <div className="ai-field" key={key}>
+                          <span className="meta-label">{label}</span>
+                          <p>{issue.aiAnalysis[key]}</p>
+                        </div>
+                      )
+                  )}
+                  {issue.aiAnalysis.generatedAt && (
+                    <p className="issue-date">
+                      Generated {new Date(issue.aiAnalysis.generatedAt).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Recent Events */}
+          {/* Recent Error Captures List */}
           <div className="detail-card">
-            <h2>Recent Events</h2>
+            <h2>Recent Event Captures ({events.length})</h2>
             {events.length === 0 ? (
-              <p className="section-desc">No events recorded yet.</p>
+              <p className="section-desc">No raw event payloads captured yet for this issue fingerprint.</p>
             ) : (
               <div className="event-list">
                 {events.map((event) => (
@@ -206,12 +259,42 @@ const IssueDetailPage = () => {
                       </span>
                     </div>
                     <div className="event-item-meta">
-                      {event.url && <span>{event.url}</span>}
-                      {event.browser && <span>{event.browser}</span>}
-                      {event.operatingSystem && <span>{event.operatingSystem}</span>}
+                      {event.url && (
+                        <span>
+                          <Globe size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                          {event.url}
+                        </span>
+                      )}
+                      {event.browser && (
+                        <span>
+                          <Monitor size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                          {event.browser}
+                        </span>
+                      )}
+                      {event.operatingSystem && (
+                        <span>
+                          <Smartphone size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                          {event.operatingSystem}
+                        </span>
+                      )}
                     </div>
                     {event.stackTrace && (
                       <div className="code-block-wrapper">
+                        <button
+                          onClick={() => handleCopyTrace(event._id, event.stackTrace)}
+                          className="btn-copy-code"
+                          type="button"
+                        >
+                          {copiedTraceId === event._id ? (
+                            <>
+                              <Check size={12} style={{ color: 'var(--success)', display: 'inline', marginRight: '3px' }} /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={12} style={{ display: 'inline', marginRight: '3px' }} /> Copy Stacktrace
+                            </>
+                          )}
+                        </button>
                         <pre>
                           <code>{event.stackTrace}</code>
                         </pre>
@@ -224,30 +307,33 @@ const IssueDetailPage = () => {
           </div>
         </div>
 
-        {/* Sidebar */}
+        {/* Sidebar Metadata */}
         <div className="details-side-section">
           <div className="detail-card">
-            <h3>Issue Metadata</h3>
+            <h3>Issue Fingerprint Info</h3>
             <div className="meta-grid">
               <div className="meta-item">
-                <span className="meta-label">Error Type</span>
+                <span className="meta-label">Error Class</span>
                 <span className="meta-val">{issue.errorType || '—'}</span>
               </div>
               <div className="meta-item">
-                <span className="meta-label">First Seen</span>
+                <span className="meta-label">First Captured</span>
                 <span className="meta-val">
                   {new Date(issue.firstSeen).toLocaleString()}
                 </span>
               </div>
               <div className="meta-item">
-                <span className="meta-label">Last Seen</span>
+                <span className="meta-label">Last Captured</span>
                 <span className="meta-val">
                   {new Date(issue.lastSeen).toLocaleString()}
                 </span>
               </div>
               <div className="meta-item">
-                <span className="meta-label">Fingerprint</span>
-                <span className="meta-val fingerprint">{issue.fingerprint}</span>
+                <span className="meta-label">SHA Fingerprint</span>
+                <span className="meta-val fingerprint" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Fingerprint size={12} />
+                  {issue.fingerprint}
+                </span>
               </div>
             </div>
           </div>
@@ -258,3 +344,5 @@ const IssueDetailPage = () => {
 };
 
 export default IssueDetailPage;
+
+

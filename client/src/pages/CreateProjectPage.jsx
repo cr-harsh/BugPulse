@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { createProject } from '../api/projects';
+import { FolderPlus, Globe, Layers, Terminal, Loader2 } from 'lucide-react';
+
+const environments = [
+  { id: 'production', label: 'Production', icon: Globe, desc: 'Live customer environment' },
+  { id: 'staging', label: 'Staging', icon: Layers, desc: 'Pre-release testing env' },
+  { id: 'development', label: 'Development', icon: Terminal, desc: 'Local dev sandbox' },
+];
 
 const CreateProjectPage = () => {
   const navigate = useNavigate();
@@ -29,6 +36,10 @@ const CreateProjectPage = () => {
     setError('');
   };
 
+  const handleSelectEnv = (envId) => {
+    setForm((prev) => ({ ...prev, environment: envId }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validate()) return;
@@ -50,8 +61,9 @@ const CreateProjectPage = () => {
     <div className="create-project-page">
       <header className="page-header">
         <div>
+          <span className="page-eyebrow">Onboarding</span>
           <h1>Create Project</h1>
-          <p className="page-subtitle">Add a new application to monitor</p>
+          <p className="page-subtitle">Add a new application repository to monitor error events</p>
         </div>
       </header>
 
@@ -67,7 +79,7 @@ const CreateProjectPage = () => {
               name="name"
               value={form.name}
               onChange={handleChange}
-              placeholder="e.g. My Awesome Webapp"
+              placeholder="e.g. Acme Web Client"
             />
             {fieldErrors.name && <span className="field-error">{fieldErrors.name}</span>}
           </div>
@@ -80,18 +92,35 @@ const CreateProjectPage = () => {
               name="description"
               value={form.description}
               onChange={handleChange}
-              placeholder="e.g. Frontend web client repository"
+              placeholder="e.g. Core React frontend dashboard application"
             />
           </div>
 
           <div className="form-group">
             <label htmlFor="environment">Default Environment</label>
+            <div className="env-selector-grid">
+              {environments.map((env) => {
+                const Icon = env.icon;
+                const isSelected = form.environment === env.id;
+                return (
+                  <div
+                    key={env.id}
+                    className={`env-radio-card ${isSelected ? 'selected' : ''}`}
+                    onClick={() => handleSelectEnv(env.id)}
+                  >
+                    <Icon size={20} color={isSelected ? 'var(--signal)' : 'var(--text-muted)'} />
+                    <span className="env-title">{env.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {/* Hidden native select for fallback compatibility */}
             <select
               id="environment"
               name="environment"
               value={form.environment}
               onChange={handleChange}
-              className="form-select"
+              style={{ display: 'none' }}
             >
               <option value="production">Production</option>
               <option value="staging">Staging</option>
@@ -104,7 +133,16 @@ const CreateProjectPage = () => {
               Cancel
             </Link>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Creating...' : 'Create Project'}
+              {submitting ? (
+                <>
+                  <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                  Creating...
+                </>
+              ) : (
+                <>
+                  <FolderPlus size={16} /> Create Project
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -114,3 +152,4 @@ const CreateProjectPage = () => {
 };
 
 export default CreateProjectPage;
+
