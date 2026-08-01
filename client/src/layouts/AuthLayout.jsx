@@ -1,4 +1,5 @@
 import { Outlet } from 'react-router-dom';
+import { Zap } from 'lucide-react';
 
 const AuthLayout = () => {
   return (
@@ -6,7 +7,9 @@ const AuthLayout = () => {
       <div className="auth-container">
         <div className="auth-brand">
           <div className="auth-logo">
-            <span className="logo-icon">⚡</span>
+            <div className="logo-icon">
+              <Zap size={18} fill="currentColor" />
+            </div>
             <h1>BugPulse</h1>
           </div>
           <p className="auth-tagline">AI-powered error monitoring for JavaScript apps</p>
@@ -20,3 +23,4 @@ const AuthLayout = () => {
 };
 
 export default AuthLayout;
+

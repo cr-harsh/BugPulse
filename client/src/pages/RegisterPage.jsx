@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { User, Mail, Lock, ArrowRight, Loader2 } from 'lucide-react';
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -79,65 +80,94 @@ const RegisterPage = () => {
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="form-group">
-          <label htmlFor="name">Name</label>
-          <input
-            type="text"
-            id="name"
-            name="name"
-            value={form.name}
-            onChange={handleChange}
-            placeholder="Your name"
-            autoComplete="name"
-          />
+          <label htmlFor="name">Full Name</label>
+          <div className="search-input-wrapper">
+            <User size={16} className="search-icon" />
+            <input
+              type="text"
+              id="name"
+              name="name"
+              value={form.name}
+              onChange={handleChange}
+              placeholder="Alex Smith"
+              autoComplete="name"
+              className="search-input"
+              style={{ paddingLeft: '38px' }}
+            />
+          </div>
           {errors.name && <span className="field-error">{errors.name}</span>}
         </div>
 
         <div className="form-group">
-          <label htmlFor="email">Email</label>
-          <input
-            type="email"
-            id="email"
-            name="email"
-            value={form.email}
-            onChange={handleChange}
-            placeholder="you@example.com"
-            autoComplete="email"
-          />
+          <label htmlFor="email">Work Email</label>
+          <div className="search-input-wrapper">
+            <Mail size={16} className="search-icon" />
+            <input
+              type="email"
+              id="email"
+              name="email"
+              value={form.email}
+              onChange={handleChange}
+              placeholder="you@company.com"
+              autoComplete="email"
+              className="search-input"
+              style={{ paddingLeft: '38px' }}
+            />
+          </div>
           {errors.email && <span className="field-error">{errors.email}</span>}
         </div>
 
         <div className="form-group">
           <label htmlFor="password">Password</label>
-          <input
-            type="password"
-            id="password"
-            name="password"
-            value={form.password}
-            onChange={handleChange}
-            placeholder="At least 6 characters"
-            autoComplete="new-password"
-          />
+          <div className="search-input-wrapper">
+            <Lock size={16} className="search-icon" />
+            <input
+              type="password"
+              id="password"
+              name="password"
+              value={form.password}
+              onChange={handleChange}
+              placeholder="At least 6 characters"
+              autoComplete="new-password"
+              className="search-input"
+              style={{ paddingLeft: '38px' }}
+            />
+          </div>
           {errors.password && <span className="field-error">{errors.password}</span>}
         </div>
 
         <div className="form-group">
           <label htmlFor="confirmPassword">Confirm Password</label>
-          <input
-            type="password"
-            id="confirmPassword"
-            name="confirmPassword"
-            value={form.confirmPassword}
-            onChange={handleChange}
-            placeholder="Repeat your password"
-            autoComplete="new-password"
-          />
+          <div className="search-input-wrapper">
+            <Lock size={16} className="search-icon" />
+            <input
+              type="password"
+              id="confirmPassword"
+              name="confirmPassword"
+              value={form.confirmPassword}
+              onChange={handleChange}
+              placeholder="Repeat your password"
+              autoComplete="new-password"
+              className="search-input"
+              style={{ paddingLeft: '38px' }}
+            />
+          </div>
           {errors.confirmPassword && (
             <span className="field-error">{errors.confirmPassword}</span>
           )}
         </div>
 
         <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
-          {submitting ? 'Creating account...' : 'Create account'}
+          {submitting ? (
+            <>
+              <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+              Creating account...
+            </>
+          ) : (
+            <>
+              Create account <ArrowRight size={16} />
+            </>
+          )}
         </button>
       </form>
 
@@ -149,3 +179,4 @@ const RegisterPage = () => {
 };
 
 export default RegisterPage;
+
