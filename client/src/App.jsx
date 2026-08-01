@@ -22,13 +22,21 @@ function App() {
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
           <Route
+            path="/login"
+            element={
+              <GuestRoute>
+                <LoginPage />
+              </GuestRoute>
+            }
+          />
+
+          <Route
             element={
               <GuestRoute>
                 <AuthLayout />
               </GuestRoute>
             }
           >
-            <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
           </Route>
 
